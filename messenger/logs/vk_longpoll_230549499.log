@@ -1,0 +1,13 @@
+[2025-06-30T16:32:55.231240] === Запуск VK LongPoll бота через админку ===
+[2025-06-30T13:32:55.517Z] VK LongPoll Bot Configuration:
+[2025-06-30T13:32:55.520Z] GROUP_ID: 230549499
+[2025-06-30T13:32:55.528Z] ACCESS_TOKEN: vk1.a.ySwTMlqk2FhHs5...pxD9qCNIOg
+[2025-06-30T13:32:55.536Z] CRM_URL: http://mycrm123.loca.lt/messaging/api/vk/standalone/
+[2025-06-30T13:32:56.129Z] VK Long Poll бот запущен!
+[2025-06-30T13:32:56.132Z] Группа: 230549499
+[2025-06-30T13:32:56.141Z] CRM URL: http://mycrm123.loca.lt/messaging/api/vk/standalone/
+[2025-06-30T13:32:56.149Z] LongPoll started
+[2025-06-30T13:32:56.157Z] LOG_FILE: /app/messenger/logs/vk_longpoll_230549499.log
+[2025-06-30T16:32:57.262994] VK LongPoll бот запущен (PID: 78)
+[2025-06-30T13:51:51.423Z] Получено новое сообщение из VK: {"user_id":225569592,"group_id":"230549499","text":"Тест","vk_message_id":321,"sender_id":225569592,"date":1751291511,"attachments":[]}
+[2025-06-30T13:51:52.154Z] Отправлено в CRM: {"user_id":225569592,"group_id":"230549499","text":"Тест","vk_message_id":321,"sender_id":225569592,"date":1751291511,"attachments":[]}

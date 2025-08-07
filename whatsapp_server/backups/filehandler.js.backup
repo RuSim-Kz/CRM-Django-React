@@ -1,0 +1,34 @@
+const fsp = fs.promises; 
+// Обработчик файлов
+async function handleFileUpload(data, ws) {
+    const { clientId, chatId, filePath, text, fileName } = data;
+    
+    try {
+        const clientData = clients.get(clientId);
+        if (!clientData?.isConnected) {
+            throw new Error('Клиент не доступен');
+        }
+
+        const media = MessageMedia.fromFilePath(filePath);
+        const message = await clientData.client.sendMessage(
+            chatId, 
+            media, 
+            { caption: text, filename: fileName }
+        );
+
+        ws.send(JSON.stringify({
+            status: 'success',
+            messageId: message.id.id
+        }));
+
+        // Удаляем временный файл
+        await fsp.unlink(filePath).catch(console.error);
+
+    } catch (error) {
+        await fsp.unlink(filePath).catch(() => {});
+        ws.send(JSON.stringify({
+            status: 'error',
+            message: error.message
+        }));
+    }
+}

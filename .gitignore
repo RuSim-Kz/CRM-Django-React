@@ -1,0 +1,15 @@
+**/node_modules/
+**/.cache/
+**/.venv/
+**/venv/
+**/.env/
+**/env/
+**/__pycache__/
+
+/frontend/build/
+/frontend/node_modules/
+/messenger/.venv/
+/messenger/.env/
+/whatsapp_server/.wwebjs_auth/
+/whatsapp_server/.wwebjs_cache/
+/messenger/staticfiles/

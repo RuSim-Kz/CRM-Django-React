@@ -1,0 +1,30 @@
+[2025-06-30T16:32:53.038535] === Запуск VK LongPoll бота через админку ===
+[2025-06-30T13:32:54.730Z] VK LongPoll Bot Configuration:
+[2025-06-30T13:32:54.733Z] GROUP_ID: 231230773
+[2025-06-30T13:32:54.741Z] ACCESS_TOKEN: vk1.a.SZLyhY24UfKkb6...jKsBpSWd2Q
+[2025-06-30T13:32:54.750Z] CRM_URL: http://mycrm123.loca.lt/messaging/api/vk/standalone/
+[2025-06-30T16:32:55.211165] VK LongPoll бот запущен (PID: 67)
+[2025-06-30T13:32:55.995Z] VK Long Poll бот запущен!
+[2025-06-30T13:32:55.997Z] Группа: 231230773
+[2025-06-30T13:32:56.006Z] CRM URL: http://mycrm123.loca.lt/messaging/api/vk/standalone/
+[2025-06-30T13:32:56.014Z] LongPoll started
+[2025-06-30T13:32:56.023Z] LOG_FILE: /app/messenger/logs/vk_longpoll_231230773.log
+[2025-06-30T13:50:21.409Z] Получено новое сообщение из VK: {"user_id":225569592,"group_id":"231230773","text":"2ррр","vk_message_id":78,"sender_id":225569592,"date":1751291421,"attachments":[]}
+[2025-06-30T13:50:22.214Z] Отправлено в CRM: {"user_id":225569592,"group_id":"231230773","text":"2ррр","vk_message_id":78,"sender_id":225569592,"date":1751291421,"attachments":[]}
+[2025-06-30T13:51:38.504Z] Получено новое сообщение из VK: {"user_id":225569592,"group_id":"231230773","text":"Папарацци","vk_message_id":79,"sender_id":225569592,"date":1751291498,"attachments":[]}
+[2025-06-30T13:51:39.231Z] Отправлено в CRM: {"user_id":225569592,"group_id":"231230773","text":"Папарацци","vk_message_id":79,"sender_id":225569592,"date":1751291498,"attachments":[]}
+[2025-06-30T13:52:01.363Z] Получено новое сообщение из VK: {"user_id":225569592,"group_id":"231230773","text":"Тест 2","vk_message_id":80,"sender_id":225569592,"date":1751291521,"attachments":[]}
+[2025-06-30T13:52:02.392Z] Отправлено в CRM: {"user_id":225569592,"group_id":"231230773","text":"Тест 2","vk_message_id":80,"sender_id":225569592,"date":1751291521,"attachments":[]}
+[2025-07-01T12:49:04.912898] === Запуск VK LongPoll бота через админку ===
+[2025-07-01T09:49:05.144Z] VK LongPoll Bot Configuration:
+[2025-07-01T09:49:05.145Z] GROUP_ID: 231230773
+[2025-07-01T09:49:05.145Z] ACCESS_TOKEN: vk1.a.SZLyhY24UfKkb6...jKsBpSWd2Q
+[2025-07-01T09:49:05.145Z] CRM_URL: http://crm.skautoclub.ru/api/vk/standalone/
+[2025-07-01T09:49:05.307Z] VK Long Poll бот запущен!
+[2025-07-01T09:49:05.307Z] Группа: 231230773
+[2025-07-01T09:49:05.308Z] CRM URL: http://crm.skautoclub.ru/api/vk/standalone/
+[2025-07-01T09:49:05.308Z] LongPoll started
+[2025-07-01T09:49:05.308Z] LOG_FILE: /app/messenger/logs/vk_longpoll_231230773.log
+[2025-07-01T12:49:06.923497] VK LongPoll бот запущен (PID: 206)
+[2025-07-01T09:50:07.510Z] Получено новое сообщение из VK: {"user_id":225569592,"group_id":"231230773","text":"Тест 123 на боевой crm","vk_message_id":81,"sender_id":225569592,"date":1751363407,"attachments":[]}
+[2025-07-01T09:50:07.646Z] Отправлено в CRM: {"user_id":225569592,"group_id":"231230773","text":"Тест 123 на боевой crm","vk_message_id":81,"sender_id":225569592,"date":1751363407,"attachments":[]}

@@ -1,0 +1,9 @@
+[2025-06-30T16:32:53.036707] Попытка запуска бота для group_id=231230773, bot_file=/app/messenger/vk_longpoll_standalone.js, CRM_URL=http://mycrm123.loca.lt/messaging/api/vk/standalone/
+[2025-06-30T16:32:53.190289] ENV: GROUP_ID=231230773 ACCESS_TOKEN=vk1.a.SZ... CRM_URL=http://mycrm123.loca.lt/messaging/api/vk/standalone/
+[2025-06-30T16:32:55.200910] VK LongPoll бот для группы 231230773 запущен (PID: 67)
+[2025-06-30T16:32:55.226454] Попытка запуска бота для group_id=230549499, bot_file=/app/messenger/vk_longpoll_standalone.js, CRM_URL=http://mycrm123.loca.lt/messaging/api/vk/standalone/
+[2025-06-30T16:32:55.242981] ENV: GROUP_ID=230549499 ACCESS_TOKEN=vk1.a.yS... CRM_URL=http://mycrm123.loca.lt/messaging/api/vk/standalone/
+[2025-06-30T16:32:57.252325] VK LongPoll бот для группы 230549499 запущен (PID: 78)
+[2025-07-01T12:49:04.912642] Попытка запуска бота для group_id=231230773, bot_file=/app/messenger/vk_longpoll_standalone.js, CRM_URL=http://crm.skautoclub.ru/api/vk/standalone/
+[2025-07-01T12:49:04.919260] ENV: GROUP_ID=231230773 ACCESS_TOKEN=vk1.a.SZ... CRM_URL=http://crm.skautoclub.ru/api/vk/standalone/
+[2025-07-01T12:49:06.923390] VK LongPoll бот для группы 231230773 запущен (PID: 206)

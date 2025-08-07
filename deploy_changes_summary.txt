@@ -1,0 +1,51 @@
+Изменённые файлы и их пути:
+
+1. messenger/messaging/models.py
+   - Добавлены русские verbose_name для VKIntegration, VKChat, VKMessage, VKAttachment.
+2. messenger/accounts/admin.py
+   - Зарегистрирована модель VKIntegration в админке, русские подписи, улучшено отображение.
+3. messenger/messaging/views.py
+   - Исправлено сохранение исходящих сообщений VK (VKMessage) после отправки из CRM.
+   - Добавлены endpoints /api/vk/upload_photo/ и /api/vk/upload_audio/ для загрузки фото и аудио в VK.
+   - chat_messages теперь возвращает вложения (фото, аудио, документы) для VK.
+4. messenger/messaging/consumers.py
+   - Добавлено поле group_id в сериализацию VK чатов для фронта (для корректной работы отправки сообщений).
+5. messenger/messaging/signals.py
+   - Добавлен сигнал для push-уведомлений о новых VK-сообщениях через WebSocket.
+6. frontend/src/App.jsx
+   - Улучшена обработка ошибок при отправке сообщений VK, добавлена проверка обязательных полей.
+   - Добавлена логика отправки фото и аудио для VK через новые endpoints.
+   - Ограничен размер файлов до 20 МБ.
+7. frontend/src/components/MessageInput.jsx
+   - Добавлен вывод ошибок отправки сообщений в UI.
+   - Добавлено превью для аудиосообщений и фото перед отправкой.
+   - Реализован drag&drop и выбор только изображений/аудио для VK.
+8. frontend/src/components/ChatMessages.jsx
+   - Добавлено отображение вложений VK (фото, аудио, документы) в чате.
+   - Для фото — <img>, для аудио — <audio controls>, для документов — ссылка.
+
+
+Команды для деплоя на сервере:
+
+# 1. Перейти в папку backend (где manage.py)
+cd messenger
+
+# 2. Перезапустить сервис Django (чтобы применились изменения кода)
+docker compose restart messenger
+
+# 3. Перейти в папку frontend
+cd ../frontend
+
+# 4. Установить зависимости (если нужно)
+npm install
+
+# 5. Собрать фронтенд
+npm run build
+
+# 6. Перезапустить nginx/gateway (если используется статика через nginx)
+docker compose restart nginx_gateway
+
+
+**Миграции не требуются, так как модели не менялись.**
+
+**Если не используете docker compose, замените команды на свои аналоги (например, docker restart <container_name>).** 

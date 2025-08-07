@@ -1,0 +1,663 @@
+const WebSocket = require('ws');
+const { Client, LocalAuth, MessageMedia } = require('whatsapp-web.js');
+const fs = require('fs');
+const path = require('path');
+const { v4: uuidv4 } = require('uuid');
+const http = require('http');
+
+// Конфигурация
+const config = {
+    WS_PORT: process.env.WS_PORT || 8080,
+    HTTP_PORT: process.env.HTTP_PORT || 8081,
+    DJANGO_WS_URL: process.env.DJANGO_WS_URL || 'ws://messenger:8000/ws/whatsapp/',
+    SESSIONS_DIR: process.env.SESSIONS_DIR || path.join(__dirname, '.wwebjs_auth'),
+    RECONNECT_INTERVAL: parseInt(process.env.RECONNECT_INTERVAL) || 5000,
+    MAX_RETRIES: parseInt(process.env.MAX_RETRIES) || 3,
+    MESSAGES_PER_PAGE: parseInt(process.env.MESSAGES_PER_PAGE) || 15
+};
+
+// Глобальные переменные
+const clients = new Map();
+const messageQueue = new Map();
+let djangoWSConnection = null;
+let isShuttingDown = false;
+
+// Кэш сообщений для каждого чата
+const chatMessagesCache = new Map();
+
+// Инициализация сервера WebSocket
+const wss = new WebSocket.Server({ port: config.WS_PORT });
+console.log(`WebSocket сервер запущен на порту ${config.WS_PORT}`);
+
+// Инициализация HTTP сервера для обработки запросов от Django
+const httpServer = http.createServer((req, res) => {
+    if (req.method === 'POST' && req.url === '/generate-qr') {
+        let body = '';
+        req.on('data', chunk => {
+            body += chunk.toString();
+        });
+        
+        req.on('end', () => {
+            try {
+                const data = JSON.parse(body);
+                if (!data.phone_number) {
+                    res.writeHead(400, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ error: 'Не указан номер телефона' }));
+                    return;
+                }
+                
+                console.log(`HTTP запрос на генерацию QR-кода для ${data.phone_number}`);
+                handleGenerateQR(data.phone_number, null);
+                
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ success: true, message: 'Запрос на генерацию QR-кода обрабатывается' }));
+            } catch (err) {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ error: 'Неверный формат запроса' }));
+            }
+        });
+    } else {
+        res.writeHead(404);
+        res.end();
+    }
+});
+
+// Инициализация подключения к Django
+function initDjangoWS() {
+    if (djangoWSConnection) return;
+
+    const connect = () => {
+        djangoWSConnection = new WebSocket(config.DJANGO_WS_URL);
+        djangoWSConnection.on('open', () => {
+            console.log('Успешное подключение к Django WebSocket');
+            processMessageQueue();
+        });
+
+        djangoWSConnection.on('close', () => {
+            console.log('Соединение с Django закрыто. Попытка переподключения...');
+            if (!isShuttingDown) setTimeout(connect, config.RECONNECT_INTERVAL);
+        });
+
+        djangoWSConnection.on('error', (err) => {
+            console.error('Ошибка Django WebSocket:', err);
+        });
+        
+        djangoWSConnection.on('message', (data) => {
+            try {
+                const message = JSON.parse(data);
+                console.log('Сообщение от Django:', message);
+
+                switch (message.action) {
+                    case 'generate_qr':
+                        handleGenerateQR(message.phone_number, null);
+                        break;
+                    case 'send_message':
+                        handleSendMessage(
+                            message.clientId,
+                            message.chatId,
+                            message.text,
+                            message.media || [],
+                            null // ws null, потому что это пришло от Django
+                        );
+                        break;
+                    default:
+                        console.warn('Неизвестное действие от Django:', message.action);
+                }
+            } catch (err) {
+                console.error('Ошибка при обработке сообщения от Django:', err);
+            }
+        });
+    };
+
+    connect();
+}
+
+// Обработка очереди сообщений
+function processMessageQueue() {
+    for (const [clientId, messages] of messageQueue) {
+        while (messages.length > 0) {
+            const message = messages.shift();
+            sendToDjango(message);
+        }
+    }
+}
+
+// Отправка сообщений в Django с повторными попытками
+function sendToDjango(data, retries = 0) {
+    if (!djangoWSConnection || djangoWSConnection.readyState !== WebSocket.OPEN) {
+        if (!messageQueue.has(data.clientId)) {
+            messageQueue.set(data.clientId, []);
+        }
+        messageQueue.get(data.clientId).push(data);
+        return;
+    }
+
+    try {
+        djangoWSConnection.send(JSON.stringify(data));
+    } catch (err) {
+        if (retries < config.MAX_RETRIES) {
+            setTimeout(() => sendToDjango(data, retries + 1), 1000 * retries);
+        } else {
+            console.error('Не удалось отправить сообщение:', data);
+        }
+    }
+}
+
+// Восстановление существующих сессий при запуске
+function restoreSessions() {
+    if (!fs.existsSync(config.SESSIONS_DIR)) return;
+
+    const sessions = fs.readdirSync(config.SESSIONS_DIR)
+        .filter(dir => dir.startsWith('session-'));
+
+    sessions.forEach(dir => {
+        const clientId = dir.replace('session-', '');
+        if (!clients.has(clientId)) {
+            console.log(`Восстановление сессии для ${clientId}`);
+            createClient(clientId, null, true);
+        }
+    });
+}
+
+// Graceful shutdown обработчик
+function setupShutdownHandlers() {
+    const shutdown = async (signal) => {
+        console.log(`Получен сигнал ${signal}. Завершение работы...`);
+        isShuttingDown = true;
+
+        // Таймаут для форсированного завершения
+        const forceExitTimer = setTimeout(() => {
+            console.error('Принудительное завершение через 10 секунд');
+            process.exit(1);
+        }, 10000);
+
+        try {
+            // Закрытие всех клиентов
+            await Promise.all(
+                Array.from(clients.values()).map(async (clientData) => {
+                    try {
+                        if (clientData.client.pupPage && !clientData.client.pupPage.isClosed()) {
+                            await clientData.client.destroy();
+                            console.log(`Клиент ${clientData.clientId} отключен`);
+                        } else {
+                            console.log(`Клиент ${clientData.clientId} уже закрыт или не инициализирован`);
+                        }
+                    } catch (err) {
+                        console.error(`Ошибка отключения клиента ${clientData.clientId}:`, err);
+                    }
+                })
+            );
+
+            // Закрытие сервера WebSocket
+            wss.close(() => {
+                clearTimeout(forceExitTimer);
+                console.log('Сервер WebSocket закрыт');
+                process.exit(0);
+            });
+
+            // Принудительное закрытие всех активных соединений
+            wss.clients.forEach(ws => {
+                if (ws.readyState === WebSocket.OPEN) ws.terminate();
+            });
+
+        } catch (err) {
+            console.error('Ошибка при завершении работы:', err);
+            process.exit(1);
+        }
+    };
+
+    process.on('SIGINT', shutdown);
+    process.on('SIGTERM', shutdown);
+}
+// Основная логика клиента
+function createClient(clientId, ws, isRestored = false) {
+    const sessionPath = path.join(config.SESSIONS_DIR, `session-${clientId}`);
+    const clientData = {
+        client: new Client({
+            authStrategy: new LocalAuth({ clientId }),
+            puppeteer: { 
+                headless: true,
+                args: ['--no-sandbox', '--disable-setuid-sandbox']
+            }
+        }),
+        ws,
+        isConnected: false,
+        qrCode: null,
+        clientId
+    };
+
+    clients.set(clientId, clientData);
+
+    clientData.client.on('qr', (qr) => handleQR(clientId, qr));
+    clientData.client.on('ready', () => handleReady(clientId));
+    clientData.client.on('disconnected', (reason) => handleDisconnect(clientId, reason));
+    clientData.client.on('message_create', (msg) => handleMessage(msg, clientId));
+    clientData.client.on('auth_failure', (msg) => handleAuthFailure(clientId, msg));
+    if (isRestored) {
+        clientData.client.initialize().catch(err => {
+            console.error(`Ошибка восстановления сессии ${clientId}:`, err);
+            clients.delete(clientId);
+        });
+    } else {
+        clientData.client.initialize();
+    }
+}
+
+// Обработчики событий клиента
+function handleQR(clientId, qr) {
+    const clientData = clients.get(clientId);
+    if (!clientData) return;
+
+    console.log(`QR-код для ${clientId} сгенерирован`);
+    clientData.qrCode = qr;
+    console.log(qr)
+    // Отправка QR-кода в Django WebSocket напрямую
+    sendToDjango({ 
+        action: 'qr_code_generated', 
+        phone_number: clientId, 
+        qr_code: qr,
+        clientId: clientId
+    });
+    
+    if (clientData.ws && clientData.ws.readyState === WebSocket.OPEN) {
+        clientData.ws.send(JSON.stringify({ 
+            action: 'qr_code_generated', 
+            phone_number: clientId, 
+            qr_code: qr 
+        }));
+    }
+}
+
+// В обработчике готовности клиента
+async function handleReady(clientId) {
+    const clientData = clients.get(clientId);
+    if (!clientData) return;
+    
+    console.log(`Клиент ${clientId} готов`);
+    clientData.isConnected = true;
+    clientData.qrCode = null;
+
+    // Уведомление Django о успешном подключении
+    sendToDjango({
+        action: 'status_update',
+        phone_number: clientId,
+        is_connected: true,
+        clientId: clientId
+    });
+    
+    try {
+        // Получаем все чаты аккаунта
+        const chats = await clientData.client.getChats();
+        console.log(`Получено ${chats.length} чатов для аккаунта ${clientId}`);
+        
+        // Отправляем информацию о чатах в Django
+        sendToDjango({
+            action: 'chats_list',
+            clientId,
+            chats: chats.map(chat => ({
+                chat_id: chat.id._serialized,
+                name: chat.name || chat.id.user,
+                is_group: chat.isGroup
+            }))
+        });
+        
+        // Загружаем сообщения из каждого чата
+        for (const chat of chats) {
+            try {
+                console.log(`Загрузка сообщений из чата ${chat.name} (${chat.id._serialized})`);
+                const messages = await chat.fetchMessages({ limit: 10 });
+                console.log(`Получено ${messages.length} сообщений из чата ${chat.name}`);
+                
+                // Обрабатываем и отправляем каждое сообщение
+                for (const message of messages) {
+                    const messageData = await prepareMessageData(message, clientId);
+                    sendToDjango(messageData);
+                    
+                    // Добавляем небольшую задержку, чтобы не перегружать систему
+                    await new Promise(resolve => setTimeout(resolve, 100));
+                }
+            } catch (err) {
+                console.error(`Ошибка загрузки сообщений из чата ${chat.name}: ${err}`);
+            }
+        }
+    } catch (err) {
+        console.error(`Ошибка при получении чатов для ${clientId}: ${err}`);
+    }
+    
+    if (clientData.ws && clientData.ws.readyState === WebSocket.OPEN) {
+        clientData.ws.send(JSON.stringify({ 
+            action: 'connected', 
+            phone_number: clientId
+        }));
+    }
+}
+
+function handleDisconnect(clientId, reason) {
+    const clientData = clients.get(clientId);
+    if (!clientData) return;
+
+    console.log(`Клиент ${clientId} отключен. Причина: ${reason}`);
+    clientData.isConnected = false;
+
+    sendToDjango({
+        action: 'status_update',
+        clientId,
+        is_active: false
+    });
+
+    clientData.client.destroy()
+        .then(() => clients.delete(clientId))
+        .catch(err => console.error(`Ошибка уничтожения клиента ${clientId}:`, err));
+}
+
+function handleAuthFailure(clientId, msg) {
+    console.error(`Ошибка аутентификации для ${clientId}:`, msg);
+    clients.delete(clientId);
+}
+
+// Функция для получения сообщений с пагинацией
+async function getChatMessages(clientId, chatId, limit = config.MESSAGES_PER_PAGE, offset = 0) {
+    const clientData = clients.get(clientId);
+    if (!clientData || !clientData.isConnected) {
+        throw new Error('Клиент не подключен');
+    }
+
+    try {
+        const chat = await clientData.client.getChatById(chatId);
+        const messages = await chat.fetchMessages({ limit, offset });
+        
+        // Преобразуем сообщения в нужный формат
+        const formattedMessages = await Promise.all(
+            messages.map(async (msg) => {
+                const messageData = await prepareMessageData(msg, clientId);
+                return {
+                    ...messageData,
+                    chat_id: chatId,
+                    platform: 'whatsapp'
+                };
+            })
+        );
+
+        return formattedMessages;
+    } catch (error) {
+        console.error(`Ошибка при получении сообщений для чата ${chatId}:`, error);
+        throw error;
+    }
+}
+
+// Модифицированная функция обработки сообщений
+async function handleMessage(message, clientId) {
+    try {
+        const messageData = await prepareMessageData(message, clientId);
+        
+        // Добавляем сообщение в кэш
+        const chatId = message.from;
+        if (!chatMessagesCache.has(chatId)) {
+            chatMessagesCache.set(chatId, []);
+        }
+        chatMessagesCache.get(chatId).unshift(messageData);
+
+        // Отправляем сообщение в Django
+        sendToDjango({
+        ...messageData
+        });
+    } catch (error) {
+        console.error('Ошибка при обработке сообщения:', error);
+    }
+}
+
+async function prepareMessageData(message, clientId) {
+    const data = {
+        action : 'message',
+        clientId:clientId,
+        chat_id: message.id.remote , // Используем либо `to`, либо `from`
+        message_id: message.id?.id || null, // Уникальный идентификатор сообщения
+        sender_name: message.notifyName || message.from,
+        sender_number: message.from || null, // Номер отправителя
+        recipient_number: message.to || null, // Номер получателя
+        message_type: message.type || 'chat', // Тип сообщения
+        text_content: message.body || '', // Текст сообщения
+        filename: message._data?.filename  || null, // Название файла если есть
+        timestamp: message.timestamp || null, // Временная метка сообщения
+        status: message.ack ?? null, // Сохраняет 0, заменяет undefined/null на null
+        is_forwarded: message.isForwarded || false, // Флаг пересланного сообщения
+        location_latitude: message.location?.latitude || null, // Широта для сообщений с локацией
+        location_longitude: message.location?.longitude || null, // Долгота для сообщений с локацией
+        contact_name: message.contact?.name || null, // Имя контакта
+        contact_phone_number: message.contact?.number || null, // Номер контакта
+        is_read: message.isRead || false, // Прочитано ли сообщение
+        is_starred: message.isStarred || false, // Отмечено ли как важное
+        from_me: message.fromMe, // Отправлено мной
+        is_changed : false, //Изменено
+        is_deleted : false // Удалено
+    };
+    
+    if (message.hasMedia) {
+        try {
+            const media = await message.downloadMedia();
+            if (media) {
+                data.media_url = `data:${media.mimetype};base64,${media.data}`; // Закодированные данные медиа
+                data.media_file_size = Buffer.from(media.data, 'base64').length; // Размер файла в байтах
+                data.media_thumbnail_url = media.filename || null; // Если доступно имя файла
+                data.filename = media.filename || null
+            }
+        } catch (err) {
+            console.error('Ошибка загрузки медиа:', err);
+        }
+    }
+    return data;
+}
+
+// Инициализация сервера
+function init() {
+    httpServer.listen(config.HTTP_PORT, () => {
+        console.log(`HTTP сервер запущен на порту ${config.HTTP_PORT}`);
+    });
+    
+    initDjangoWS();
+    restoreSessions();
+    setupShutdownHandlers();
+
+    wss.on('connection', (ws) => {
+        console.log('Новое WebSocket подключение');
+        const connectionId = uuidv4();
+
+        ws.on('message', (message) => handleClientMessage(message, ws));
+    });
+}
+
+// Обработчик WebSocket сообщений
+function handleClientMessage(message, ws) {
+    try {
+        const data = JSON.parse(message);
+        
+        switch (data.action) {
+            case 'generate_qr':
+                handleGenerateQR(data.phone_number, ws);
+                break;
+                
+            case 'restart_client':
+                handleRestartClient(data.clientId, ws);
+                break;
+                
+            case 'delete_account':
+                handleDeleteAccount(data.phone_number);
+                break;
+                
+            case 'send_message':
+                handleSendMessage(data.clientId, data.chatId, data.text, data.media, ws);
+                break;
+                
+            case 'get_messages':
+                handleGetMessages(data.clientId, data.chatId, data.limit, data.offset, ws);
+                break;
+                
+            default:
+                console.warn('Неизвестное действие:', data.action);
+        }
+    } catch (error) {
+        console.error('Ошибка при обработке сообщения клиента:', error);
+        if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ error: 'Ошибка обработки запроса' }));
+        }
+    }
+}
+
+function handleGenerateQR(phoneNumber, ws) {
+    const clientId = phoneNumber
+    if (clients.has(clientId)) {
+        const clientData = clients.get(clientId);
+        if (clientData.isConnected) {
+            return ws.send(JSON.stringify({ 
+                error: `Клиент ${clientId} уже подключен` 
+            }));
+        }
+        clientData.client.destroy();
+        clients.delete(clientId);
+    }
+
+    createClient(clientId, ws);
+}
+
+function handleRestartClient(clientId, ws) {
+    if (clients.has(clientId)) {
+        clients.get(clientId).client.destroy();
+        clients.delete(clientId);
+    }
+    createClient(clientId, ws);
+}
+
+function handleDeleteAccount(phoneNumber) {
+    const clientId = phoneNumber
+    
+    if (clients.has(clientId)) {
+        const clientData = clients.get(clientId);
+        clientData.client.destroy()
+            .then(() => {
+                clients.delete(clientId);
+                const sessionPath = path.join(config.SESSIONS_DIR, `session-${clientId}`);
+                if (fs.existsSync(sessionPath)) {
+                    fs.rmSync(sessionPath, { recursive: true, force: true });
+                }
+                console.log(`Аккаунт ${clientId} полностью удален`);
+            })
+            .catch(err => {
+                console.error(`Ошибка удаления клиента ${clientId}:`, err);
+            });
+    }
+}
+
+async function handleSendMessage(clientId, chatId, text, media = [], ws) {
+    try {
+        console.log('[Send] Получен запрос на отправку:', { clientId, chatId, text, media });
+        const clientData = clients.get(clientId);
+        if (!clientData?.isConnected) throw new Error('Client not connected');
+
+        const results = [];
+        
+        // Обработка медиа из base64
+        for (const file of media) {
+            const mediaObj = new MessageMedia(
+                file.mimeType,
+                file.data,  // Принимаем напрямую base64
+                file.filename
+            );
+            
+            const message = await clientData.client.sendMessage(
+                chatId, 
+                mediaObj, 
+                { caption: text }
+            );
+            results.push(message.id.id);
+        }
+        
+        // Отправка текста если нет медиа
+        if (media.length === 0 && text) {
+            const message = await clientData.client.sendMessage(chatId, text);
+            results.push(message.id.id);
+        }
+
+        if (ws && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({
+                status: 'success',
+                messageIds: results,
+                timestamp: Date.now()
+            }));
+        }
+
+
+    } catch (error) {
+        console.error('Send error:', error);
+        if (ws && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({
+                status: 'error',
+                message: error.message,
+                code: 'SEND_FAILED'
+            }));
+        }
+
+    }
+}
+
+const fsp = fs.promises; 
+// Обработчик файлов
+async function handleFileUpload(data, ws) {
+    const { clientId, chatId, filePath, text, fileName } = data;
+    
+    try {
+        const clientData = clients.get(clientId);
+        if (!clientData?.isConnected) {
+            throw new Error('Клиент не доступен');
+        }
+
+        const media = MessageMedia.fromFilePath(filePath);
+        const message = await clientData.client.sendMessage(
+            chatId, 
+            media, 
+            { caption: text, filename: fileName }
+        );
+
+        ws.send(JSON.stringify({
+            status: 'success',
+            messageId: message.id.id
+        }));
+
+        // Удаляем временный файл
+        await fsp.unlink(filePath).catch(console.error);
+
+    } catch (error) {
+        await fsp.unlink(filePath).catch(() => {});
+        ws.send(JSON.stringify({
+            status: 'error',
+            message: error.message
+        }));
+    }
+}
+
+// Обработчик запроса на получение сообщений
+async function handleGetMessages(clientId, chatId, limit = config.MESSAGES_PER_PAGE, offset = 0, ws) {
+    try {
+        const messages = await getChatMessages(clientId, chatId, limit, offset);
+        
+        if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({
+                action: 'messages_loaded',
+                chatId: chatId,
+                messages: messages,
+                hasMore: messages.length === limit
+            }));
+        }
+    } catch (error) {
+        console.error('Ошибка при получении сообщений:', error);
+        if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({
+                action: 'error',
+                error: 'Ошибка при получении сообщений',
+                chatId: chatId
+            }));
+        }
+    }
+}
+
+// Запуск приложения
+init();
